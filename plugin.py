@@ -68,7 +68,7 @@ if LIB_DIR not in sys.path:
 
 import Domoticz
 
-from aiohttp import ClientSession
+from aiohttp import ClientResponseError, ClientSession
 from aiomelcloudhome import MELCloudHome
 from aiomelcloudhome.exceptions import (
     MelCloudHomeConnectionError,
@@ -483,6 +483,17 @@ class BasePlugin:
                 MelCloudHomeConnectionError,
                 MelCloudHomeTimeoutError,
             ) as error:
+
+                # Die Bibliothek verpackt HTTP-Statusfehler als
+                # MelCloudHomeConnectionError. Nur serverseitige
+                # MELCloud-Fehler 500/503 sind hier retryfähig.
+                if isinstance(error, MelCloudHomeConnectionError):
+                    cause = error.__cause__
+                    while cause is not None and not isinstance(cause, ClientResponseError):
+                        cause = cause.__cause__
+
+                    if isinstance(cause, ClientResponseError) and cause.status not in (500, 503):
+                        raise
 
                 if attempt >= 2:
                     raise
