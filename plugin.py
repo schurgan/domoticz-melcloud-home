@@ -1,13 +1,13 @@
 # MELCloud Home Plugin for Domoticz
 # Based on the previous MELCloud Classic plugin
-# Version: 0.1.0
+# Version: 0.1.1
 #
 # MELCloud Home API via aiomelcloudhome 0.1.2
 # Python 3.11 compatible
 
 """
 <plugin key="MELCloudHome"
-        version="0.1.0"
+        version="0.1.1"
         name="MELCloud Home"
         author="schurgan / ChatGPT"
         description="Mitsubishi Electric MELCloud Home integration">
@@ -70,6 +70,10 @@ import Domoticz
 
 from aiohttp import ClientSession
 from aiomelcloudhome import MELCloudHome
+from aiomelcloudhome.exceptions import (
+    MelCloudHomeConnectionError,
+    MelCloudHomeTimeoutError,
+)
 
 
 # ============================================================
@@ -257,7 +261,7 @@ class BasePlugin:
 
         self.counter = 0
 
-        Domoticz.Log("MELCloud Home Plugin 0.1.0 started.")
+        Domoticz.Log("MELCloud Home Plugin 0.1.1 started.")
         Domoticz.Log(
             "Refresh interval: {} seconds".format(
                 self.refresh_seconds
@@ -366,6 +370,43 @@ class BasePlugin:
             self.busy = False
 
 
+    async def get_context_with_retry(self, client):
+        """
+        Wiederholt ausschließlich Statusabfragen bei vorübergehenden
+        MELCloud-Verbindungsfehlern. Steuerbefehle werden nicht wiederholt.
+        """
+
+        delays = (2, 4)
+
+        for attempt in range(3):
+
+            try:
+                return await client.get_context()
+
+            except (
+                MelCloudHomeConnectionError,
+                MelCloudHomeTimeoutError,
+            ) as error:
+
+                if attempt >= 2:
+                    raise
+
+                delay = delays[attempt]
+
+                Domoticz.Log(
+                    "MELCloud Home status request failed "
+                    "(attempt {}/3): {}. Retry in {} seconds.".format(
+                        attempt + 1,
+                        error,
+                        delay,
+                    )
+                )
+
+                await asyncio.sleep(delay)
+
+        raise RuntimeError("MELCloud Home status retry loop ended unexpectedly.")
+
+
     async def async_refresh(self):
 
         username = Parameters["Username"]
@@ -379,7 +420,7 @@ class BasePlugin:
                 session=session,
             ) as client:
 
-                context = await client.get_context()
+                context = await self.get_context_with_retry(client)
 
                 found_units = []
 
